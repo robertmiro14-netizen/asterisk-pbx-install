@@ -150,7 +150,9 @@ ASRC="/usr/src/asterisk"
 mkdir -p "${ASRC}" && cd "${ASRC}"
 TARBALL="asterisk-${ASTERISK_VER}-current.tar.gz"
 
-if [[ ! -f "${TARBALL}" ]]; then
+# Скачиваем (или перекачиваем если архив повреждён)
+if [[ ! -f "${TARBALL}" ]] || ! tar -tzf "${TARBALL}" &>/dev/null; then
+  [[ -f "${TARBALL}" ]] && { warn "Архив повреждён — перекачиваем..."; rm -f "${TARBALL}"; }
   progress "Скачивание Asterisk ${ASTERISK_VER}"
   wget -q "https://downloads.asterisk.org/pub/telephony/asterisk/${TARBALL}" || \
   err "Не удалось скачать Asterisk. Проверьте интернет."
@@ -158,8 +160,9 @@ if [[ ! -f "${TARBALL}" ]]; then
 fi
 
 ADIR=$(tar -tzf "${TARBALL}" 2>/dev/null | head -1 | cut -d/ -f1)
-[[ -d "${ADIR}" ]] || tar -xzf "${TARBALL}"
-cd "${ADIR}"
+[[ -n "${ADIR}" ]] || err "Не удалось определить директорию Asterisk — архив повреждён. Удалите /usr/src/asterisk/${TARBALL} и запустите снова."
+[[ -d "${ADIR}" ]] || { progress "Распаковка"; tar -xzf "${TARBALL}" || err "Не удалось распаковать архив Asterisk"; done_; }
+cd "${ADIR}" || err "Не удалось перейти в директорию: ${ADIR}"
 
 progress "contrib prereq"
 contrib/scripts/get_mp3_source.sh &>/dev/null || true
