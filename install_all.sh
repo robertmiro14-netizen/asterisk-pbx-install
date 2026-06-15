@@ -159,40 +159,61 @@ if [[ ! -f "${TARBALL}" ]] || ! tar -tzf "${TARBALL}" &>/dev/null; then
   done_
 fi
 
-ADIR=$(tar -tzf "${TARBALL}" 2>/dev/null | head -1 | cut -d/ -f1)
-[[ -n "${ADIR}" ]] || err "Не удалось определить директорию Asterisk — архив повреждён. Удалите /usr/src/asterisk/${TARBALL} и запустите снова."
-[[ -d "${ADIR}" ]] || { progress "Распаковка"; tar -xzf "${TARBALL}" || err "Не удалось распаковать архив Asterisk"; done_; }
-cd "${ADIR}" || err "Не удалось перейти в директорию: ${ADIR}"
+# Отключаем strict-режим ДО работы с tar/configure/make
+# (pipefail убивает скрипт из-за SIGPIPE в pipeline tar|head)
+set +euo pipefail
 
-progress "contrib prereq"
-contrib/scripts/get_mp3_source.sh &>/dev/null || true
-contrib/scripts/install_prereq install &>/dev/null || true
+ADIR=$(tar -tzf "${TARBALL}" 2>/dev/null | head -1 | cut -d/ -f1)
+if [[ -z "${ADIR}" ]]; then
+  err "Архив Asterisk повреждён. Удалите /usr/src/asterisk/${TARBALL} и запустите снова."
+fi
+if [[ ! -d "${ADIR}" ]]; then
+  progress "Распаковка Asterisk"
+  tar -xzf "${TARBALL}"
+  if [[ $? -ne 0 ]]; then err "Не удалось распаковать архив Asterisk"; fi
+  done_
+fi
+cd "${ADIR}"
+if [[ $? -ne 0 ]]; then err "Не удалось перейти в директорию: ${ADIR}"; fi
+
+progress "Зависимости сборки"
+contrib/scripts/get_mp3_source.sh >/dev/null 2>&1
+contrib/scripts/install_prereq install >/dev/null 2>&1
 done_
 
 progress "configure (1-3 мин)"
 ./configure --with-jansson-bundled --with-pjproject-bundled \
   --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
-  &>/var/log/asterisk_configure.log
+  >/var/log/asterisk_configure.log 2>&1
+if [[ $? -ne 0 ]]; then
+  err "configure завершился с ошибкой! Смотрите: tail -30 /var/log/asterisk_configure.log"
+fi
 done_
 
-make menuselect.makeopts &>/dev/null
+make menuselect.makeopts >/dev/null 2>&1
 menuselect/menuselect \
   --enable chan_pjsip --enable chan_sip --enable res_pjsip \
   --enable cdr_mysql --enable cdr_csv \
   --enable app_voicemail --enable app_queue --enable app_confbridge \
   --enable res_agi --enable res_http_websocket \
-  menuselect.makeopts 2>/dev/null || true
+  menuselect.makeopts >/dev/null 2>&1
 
-progress "Сборка (5-15 мин)"
-make -j"$(nproc)" &>/var/log/asterisk_build.log
+progress "Сборка Asterisk (5-15 мин)"
+make -j"$(nproc)" >/var/log/asterisk_build.log 2>&1
+if [[ $? -ne 0 ]]; then
+  err "Сборка завершилась с ошибкой! Смотрите: tail -30 /var/log/asterisk_build.log"
+fi
 done_
 
-progress "Установка"
-make install &>/dev/null
-make samples &>/dev/null
-make config   &>/dev/null
+progress "Установка Asterisk"
+make install >/dev/null 2>&1
+make samples >/dev/null 2>&1
+make config   >/dev/null 2>&1
 ldconfig
 done_
+
+# Включаем strict-режим обратно
+set -euo pipefail
 ok "Asterisk ${ASTERISK_VER} установлен"
 
 # ─────────────────────────────────────────────────────────────────────────────
